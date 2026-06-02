@@ -1,0 +1,49 @@
+---
+- name: Listar usuarios locales en Linux y Windows
+  hosts: all
+  gather_facts: true
+
+  tasks:
+
+    - name: Obtener usuarios locales en Linux
+      ansible.builtin.getent:
+        database: passwd
+      when: ansible_os_family != "Windows"
+
+    - name: Mostrar usuarios Linux
+      ansible.builtin.debug:
+        msg: |
+          Host: {{ inventory_hostname }}
+          Sistema: Linux/Unix
+          Usuarios:
+          {% for usuario, datos in ansible_facts.getent_passwd.items() %}
+          - {{ usuario }}
+            UID: {{ datos[1] }}
+            GID: {{ datos[2] }}
+            Home: {{ datos[4] }}
+            Shell: {{ datos[5] }}
+          {% endfor %}
+      when: ansible_os_family != "Windows"
+
+    - name: Obtener usuarios locales en Windows
+      ansible.windows.win_powershell:
+        script: |
+          Get-LocalUser | Select-Object `
+            Name,
+            Enabled,
+            LastLogon,
+            PasswordRequired,
+            PasswordLastSet,
+            Description |
+          ConvertTo-Json -Depth 3
+      register: usuarios_windows
+      when: ansible_os_family == "Windows"
+
+    - name: Mostrar usuarios Windows
+      ansible.builtin.debug:
+        msg: |
+          Host: {{ inventory_hostname }}
+          Sistema: Windows
+          Usuarios:
+          {{ usuarios_windows.output[0] | from_json | to_nice_yaml }}
+      when: ansible_os_family == "Windows"
