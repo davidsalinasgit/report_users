@@ -9,7 +9,7 @@
   tasks:
 
     # ==========================================================
-    # LINUX / UNIX
+    # LINUX / UNIX - Obtener todos los usuarios
     # ==========================================================
 
     - name: Obtener usuarios locales en Linux
@@ -17,23 +17,31 @@
         database: passwd
       when: ansible_os_family != "Windows"
 
-    - name: Mostrar usuarios Linux
+    # ==========================================================
+    # LINUX / UNIX - Mostrar solo usuarios humanos o interactivos
+    # ==========================================================
+
+    - name: Mostrar usuarios Linux filtrados
       ansible.builtin.debug:
         msg: |
           Host: {{ inventory_hostname }}
           Sistema: Linux/Unix
-          Usuarios:
+          Usuarios locales interactivos:
           {% for usuario, datos in ansible_facts.getent_passwd.items() %}
+          {% set uid = datos[1] | int %}
+          {% set shell = datos[5] %}
+          {% if uid >= 1000 and shell not in ['/sbin/nologin', '/usr/sbin/nologin', '/bin/false'] %}
           - Usuario: {{ usuario }}
             UID: {{ datos[1] }}
             GID: {{ datos[2] }}
             Home: {{ datos[4] }}
             Shell: {{ datos[5] }}
+          {% endif %}
           {% endfor %}
       when: ansible_os_family != "Windows"
 
     # ==========================================================
-    # WINDOWS
+    # WINDOWS - Obtener usuarios locales
     # ==========================================================
 
     - name: Obtener usuarios locales en Windows
@@ -49,6 +57,6 @@
         msg: |
           Host: {{ inventory_hostname }}
           Sistema: Windows
-          Usuarios:
+          Usuarios locales:
           {{ usuarios_windows.stdout | from_json | to_nice_yaml }}
       when: ansible_os_family == "Windows"
