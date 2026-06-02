@@ -1,15 +1,26 @@
 ---
-- name: Listar usuarios locales en Linux y Windows
+- name: Listar usuarios locales en Linux y Windows y generar reporte TXT
   hosts: all
   gather_facts: true
 
   collections:
     - ansible.windows
 
+  vars:
+    reporte_usuarios_path: "/tmp/reporte_usuarios.txt"
+
   tasks:
 
     # ==========================================================
-    # LINUX / UNIX - Obtener todos los usuarios
+    # INFO DEL HOST
+    # ==========================================================
+
+    - name: Mostrar host donde se está ejecutando
+      ansible.builtin.debug:
+        msg: "Ejecutando contra: {{ inventory_hostname }} - IP: {{ ansible_host | default('sin ansible_host definido') }}"
+
+    # ==========================================================
+    # LINUX / UNIX
     # ==========================================================
 
     - name: Obtener usuarios locales en Linux
@@ -17,46 +28,95 @@
         database: passwd
       when: ansible_os_family != "Windows"
 
-    # ==========================================================
-    # LINUX / UNIX - Mostrar solo usuarios humanos o interactivos
-    # ==========================================================
-
-    - name: Mostrar usuarios Linux filtrados
-      ansible.builtin.debug:
-        msg: |
+    - name: Preparar reporte de usuarios Linux
+      ansible.builtin.set_fact:
+        reporte_usuarios: |
+          ============================================================
           Host: {{ inventory_hostname }}
           Sistema: Linux/Unix
+          IP: {{ ansible_host | default('sin ansible_host definido') }}
+          ============================================================
+
           Usuarios locales interactivos:
           {% for usuario, datos in ansible_facts.getent_passwd.items() %}
           {% set uid = datos[1] | int %}
           {% set shell = datos[5] %}
-          {% if uid >= 1000 and shell not in ['/sbin/nologin', '/usr/sbin/nologin', '/bin/false'] %}
+          {% if (uid == 0 or uid >= 1000) and shell not in ['/sbin/nologin', '/usr/sbin/nologin', '/bin/false'] %}
           - Usuario: {{ usuario }}
             UID: {{ datos[1] }}
             GID: {{ datos[2] }}
             Home: {{ datos[4] }}
             Shell: {{ datos[5] }}
+
           {% endif %}
           {% endfor %}
+
       when: ansible_os_family != "Windows"
 
     # ==========================================================
-    # WINDOWS - Obtener usuarios locales
+    # WINDOWS
     # ==========================================================
 
     - name: Obtener usuarios locales en Windows
       win_shell: |
-        Get-LocalUser |
-        Select-Object Name, Enabled, LastLogon, PasswordRequired, PasswordLastSet, Description |
-        ConvertTo-Json -Depth 3
+        Get-LocalUser | ForEach-Object {
+          "- Usuario: $($_.Name)"
+          "  Enabled: $($_.Enabled)"
+          "  LastLogon: $($_.LastLogon)"
+          "  PasswordRequired: $($_.PasswordRequired)"
+          "  PasswordLastSet: $($_.PasswordLastSet)"
+          "  Description: $($_.Description)"
+          ""
+        }
       register: usuarios_windows
       when: ansible_os_family == "Windows"
 
-    - name: Mostrar usuarios Windows
-      ansible.builtin.debug:
-        msg: |
+    - name: Preparar reporte de usuarios Windows
+      ansible.builtin.set_fact:
+        reporte_usuarios: |
+          ============================================================
           Host: {{ inventory_hostname }}
           Sistema: Windows
+          IP: {{ ansible_host | default('sin ansible_host definido') }}
+          ============================================================
+
           Usuarios locales:
-          {{ usuarios_windows.stdout | from_json | to_nice_yaml }}
+          {{ usuarios_windows.stdout }}
+
       when: ansible_os_family == "Windows"
+
+    # ==========================================================
+    # GENERAR TXT CONSOLIDADO EN AAP / LOCALHOST
+    # ==========================================================
+
+    - name: Generar reporte consolidado TXT
+      ansible.builtin.copy:
+        dest: "{{ reporte_usuarios_path }}"
+        content: |
+          REPORTE DE USUARIOS LOCALES
+          Fecha de generación: {{ lookup('pipe', 'date "+%Y-%m-%d %H:%M:%S"') }}
+          Hosts procesados: {{ ansible_play_hosts | length }}
+
+          {% for host in ansible_play_hosts %}
+          {{ hostvars[host].reporte_usuarios | default('No se pudo obtener información del host ' ~ host) }}
+
+          {% endfor %}
+      delegate_to: localhost
+      run_once: true
+
+    - name: Mostrar ubicación del reporte generado
+      ansible.builtin.debug:
+        msg: "Reporte generado en: {{ reporte_usuarios_path }}"
+      run_once: true
+
+    - name: Mostrar contenido del reporte TXT en el log de AAP
+      ansible.builtin.command: "cat {{ reporte_usuarios_path }}"
+      register: reporte_txt
+      changed_when: false
+      delegate_to: localhost
+      run_once: true
+
+    - name: Imprimir reporte TXT
+      ansible.builtin.debug:
+        msg: "{{ reporte_txt.stdout }}"
+      run_once: true
